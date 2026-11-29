@@ -17,7 +17,19 @@ from groq import Groq
 from langchain_groq import ChatGroq
 
 load_dotenv()
+def get_secret(name):
+    # Local development: read from .env
+    value = os.getenv(name)
 
+    if value:
+        return value
+
+    # Streamlit Cloud: read from st.secrets
+    try:
+        return st.secrets[name]
+    except (KeyError, FileNotFoundError):
+        return None
+    
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 HF_TOKEN = os.getenv("HF_TOKEN")
 
