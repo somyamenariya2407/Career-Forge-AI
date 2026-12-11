@@ -1,6 +1,7 @@
 """Resume Q&A assistant with token-efficient conversational memory."""
 
 from utils.llm_config import groq_client, GENERAL_MODEL_NAME
+from utils.security import UNTRUSTED_INPUT_RULES
 from utils.conversation_memory import (
     build_conversation_context,
     enforce_prompt_char_budget,
@@ -184,7 +185,7 @@ def answer_resume_question(
                         "You are a helpful Resume & Career Assistant. "
                         "Answer general questions using your normal knowledge. "
                         "For candidate-specific claims, use only the supplied resume evidence. "
-                        "Use compact conversation memory only for conversational continuity."
+                        "Use compact conversation memory only for conversational continuity. " + UNTRUSTED_INPUT_RULES
                     ),
                 },
                 {"role": "user", "content": prompt},

@@ -70,9 +70,10 @@ CareerForge-AI/
 ├── app.py
 ├── requirements.txt
 ├── README.md
+├── .streamlit/
+│   └── config.toml
 ├── .env.example
 ├── .gitignore
-│   
 └── utils/
     ├── __init__.py
     ├── ai_analyzer.py
@@ -92,6 +93,7 @@ CareerForge-AI/
     ├── prompts.py
     ├── retriever.py
     ├── validators.py
+    ├── security.py
     └── vector_store.py
 ```
 
@@ -101,7 +103,7 @@ CareerForge-AI/
 - A Groq API key.
 - Internet access on first run so the embedding model can be downloaded by Sentence Transformers if it is not already cached.
 
-An optional Hugging Face token (`HF_TOKEN`) can be supplied if needed to access the embedding model in your environment. The application currently requires `GROQ_API_KEY` during configuration.
+An optional Hugging Face token (`HF_TOKEN`) can be supplied if needed to access the embedding model in your environment. `GROQ_API_KEY` is required to use Groq-powered AI features, but it is checked lazily so the Streamlit interface can start and display a configuration warning when the key is missing.
 
 ## Installation and Local Setup
 
@@ -166,6 +168,7 @@ Edit `.env`:
 ```env
 GROQ_API_KEY=your_groq_api_key_here
 HF_TOKEN=
+APP_ACCESS_PASSWORD=
 ```
 
 Never commit `.env` or paste your API key into source code. The `.gitignore` file excludes it.
@@ -178,21 +181,14 @@ streamlit run app.py
 
 Streamlit will print a local URL (usually `http://localhost:8501`) in the terminal.
 
-## Running Tests
-
-Run the conversation-memory unit tests:
+Optional static security scans:
 
 ```bash
-python -m unittest discover -s tests -v
+bandit -r app.py utils
+pip-audit -r requirements.txt
 ```
 
-Compile-check the application source:
-
-```bash
-python -m compileall -q app.py utils tests
-```
-
-These checks do not replace a live end-to-end test with a valid Groq API key. Test the main workflows in your own environment after installation.
+These checks do not replace a live end-to-end test with a valid Groq API key or a deployment-specific penetration/load test.
 
 ## How the Resume Q&A RAG Flow Works
 
@@ -215,8 +211,19 @@ These checks do not replace a live end-to-end test with a valid Groq API key. Te
 - The prompt token estimate is approximate; actual tokenization depends on the selected model.
 - Model availability and API limits depend on the Groq account and current provider offering.
 
-## Security
+## Security and Deployment Hardening
 
+- The selected Groq model is stored in a `ContextVar`, so concurrent Streamlit script threads do not overwrite a process-global active model.
+- Groq SDK and LangChain clients are created lazily. A missing API key no longer prevents the UI from starting; AI actions display a configuration error.
+- Groq clients use a 30-second timeout and bounded SDK retries for supported transient failures.
+- Provider usage telemetry is process-wide by model and protected by a lock. It is operational telemetry, not per-user billing or private user history.
+- Resume uploads are limited to 5 MB, 25 pages and 100,000 extracted characters. The parser checks PDF signatures, rejects encrypted PDFs and returns safe validation errors.
+- Resume identity uses SHA-256 of the uploaded bytes rather than filename and size.
+- Embedding model loading is lazy and reused within a Python process to reduce startup cost.
+- User-provided resumes, job descriptions and interview history are explicitly marked as untrusted data in model instructions. This is a mitigation, not a guarantee against prompt injection.
+- An optional shared-password barrier can be enabled with `APP_ACCESS_PASSWORD`. This is suitable only for a small private demo; it is not a per-user account system, SSO, or full authorization layer.
+- Streamlit config enables XSRF protection, CORS and a 5 MB upload cap. Keep the app behind a trusted HTTPS reverse proxy or managed hosting ingress when exposing it remotely.
+- No public deployment should be considered production-ready until individual authentication, authorization, per-user persistent storage, rate limiting, retention/deletion controls, dependency scanning and load testing are configured for that deployment.
 - Keep API keys in `.env` or a secure deployment secret manager.
 - Do not commit `.env`, credentials, uploaded resumes, private datasets, virtual environments, or local caches.
 - If an API key is accidentally pushed to GitHub, revoke/rotate it immediately. Removing it in a later commit does not make the exposed key safe.
@@ -232,5 +239,4 @@ These checks do not replace a live end-to-end test with a valid Groq API key. Te
 ## Author
 
 **Somya Menariya**  
-B.Tech — Computer Science & Engineering  
-GitHub: [somyamenariya2407](https://github.com/somyamenariya2407)
+

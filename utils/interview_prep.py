@@ -8,6 +8,7 @@ import json
 import re
 
 from utils.llm_config import groq_client, MODEL_NAME
+from utils.security import UNTRUSTED_INPUT_RULES
 from utils.prompts import INTERVIEW_PREP_PROMPT
 
 
@@ -140,7 +141,7 @@ def _call_groq_interview_prep(prompt, use_json_mode=True):
     messages = [
         {
             "role": "system",
-            "content": "You are a JSON API. Respond strictly with a valid JSON object matching the requested schema.",
+            "content": "You are a JSON API. Respond strictly with a valid JSON object matching the requested schema. " + UNTRUSTED_INPUT_RULES,
         },
         {
             "role": "user",

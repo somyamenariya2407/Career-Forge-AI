@@ -203,7 +203,7 @@ def build_conversation_context(
             memory_state["indexed_exchange_count"] = archived_count
         except Exception as error:
             # Do not block the main Resume Q&A if the local memory index fails.
-            memory_state["last_memory_error"] = str(error)
+            memory_state["last_memory_error"] = type(error).__name__
             status = "Recent + summary memory (semantic index unavailable)"
     elif memory_state.get("index") is None and archived_count:
         status = "Recent + summary memory (semantic index not built)"
@@ -213,7 +213,7 @@ def build_conversation_context(
     try:
         retrieved = _retrieve_memories(memory_state, retrieval_query)
     except Exception as error:
-        memory_state["last_memory_error"] = str(error)
+        memory_state["last_memory_error"] = type(error).__name__
         retrieved = []
         status = "Recent + summary memory (semantic retrieval unavailable)"
 

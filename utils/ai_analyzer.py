@@ -12,6 +12,7 @@ import json
 import re
 
 from utils.llm_config import groq_client, GENERAL_MODEL_NAME
+from utils.security import UNTRUSTED_INPUT_RULES
 from utils.prompts import RESUME_ANALYSIS_PROMPT
 from utils.validators import validate_analysis
 
@@ -73,7 +74,7 @@ def _call_groq_resume(prompt, use_json_mode=True):
     messages = [
         {
             "role": "system",
-            "content": "You are a JSON API. Respond strictly with a valid JSON object matching the requested schema.",
+            "content": "You are a JSON API. Respond strictly with a valid JSON object matching the requested schema. " + UNTRUSTED_INPUT_RULES,
         },
         {
             "role": "user",

@@ -3,9 +3,14 @@
 # ============================================================
 
 import html
+import hashlib
+import logging
 import streamlit as st
 
+logger = logging.getLogger(__name__)
+
 from utils.pdf_parser import extract_text_from_pdf
+from utils.security import enforce_optional_access_gate
 from utils.ai_analyzer import analyze_resume
 from utils.groq_qa_analyzer import answer_resume_question
 from utils.conversation_memory import empty_memory_state
@@ -19,6 +24,7 @@ from utils.llm_config import (
     set_active_model,
     get_model_usage,
     check_live_model_quota,
+    get_ai_config,
 )
 
 # ============================================================
@@ -54,6 +60,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed",
 )
+
+# Optional shared-password barrier for privately hosted demos.
+enforce_optional_access_gate()
 
 
 # ============================================================
@@ -475,7 +484,8 @@ for key, value in DEFAULT_STATE.items():
 if not isinstance(st.session_state.get("qa_memory"), dict) or not st.session_state["qa_memory"]:
     st.session_state.qa_memory = empty_memory_state()
 
-# Sync active model from session_state into utils.llm_config on every Streamlit rerun
+# Select a model in this Streamlit execution context only. ContextVar isolation
+# prevents another user session from changing this request's model.
 if st.session_state.selected_ai_model in AVAILABLE_MODELS:
     set_active_model(st.session_state.selected_ai_model)
 
@@ -591,8 +601,9 @@ def build_career_coach_interview_data() -> dict:
 
 def show_groq_error(error: Exception, context_key: str = "default"):
     """Display friendly error message + instant model switcher if rate limit is reached."""
-    message = str(error)
+    message = str(error).lower()
     error_name = type(error).__name__
+    logger.warning("AI operation failed (%s)", error_name)
     current_model = get_active_model()
 
     is_rate_limit = (
@@ -632,12 +643,8 @@ def show_groq_error(error: Exception, context_key: str = "default"):
                 st.rerun()
         return
 
-    st.error("⚠️ AI Service Error")
-    st.info(
-        "Verify that `GROQ_API_KEY` is configured in your `.env` file "
-        "and that the Groq API is reachable."
-    )
-    st.caption(message)
+    st.error("⚠️ The AI service could not complete this request.")
+    st.info("Check your Groq configuration and network connection, then retry. Detailed provider errors are not shown in the browser.")
 
 
 # ============================================================
@@ -950,6 +957,9 @@ def render_dynamic_final_report():
 # ============================================================
 
 with st.sidebar:
+    if not get_ai_config().get("groq_configured"):
+        st.warning("Groq is not configured. Add GROQ_API_KEY to .env or deployment secrets to enable AI features.")
+
     st.markdown(
         """
         <div class="sidebar-header-card">
@@ -1026,7 +1036,7 @@ with st.sidebar:
             <div class="sidebar-stat-sub">{html.escape(tok_sub)}</div>
         </div>
         <div class="sidebar-stat-box">
-            <div class="sidebar-stat-label">Session Usage</div>
+            <div class="sidebar-stat-label">Process Usage (This App Instance)</div>
             <div class="sidebar-stat-value">{html.escape(sess_tok)}</div>
             <div class="sidebar-stat-sub">{html.escape(sess_sub)}</div>
         </div>
@@ -1048,7 +1058,7 @@ st.markdown(
         <div class="hero-ring-outer"></div>
         <div class="hero-ring-inner"></div>
         <div class="hero-badge">✦ AI-POWERED CAREER WORKSPACE</div>
-        <h1 class="hero-title">Build a stronger career story with CareerForge AI.</h1>
+        <h1 class="hero-title">Build a stronger career story.</h1>
         <p class="hero-subtitle">
             Turn your resume into a career advantage with intelligent feedback, role matching,
             grounded resume Q&amp;A, interview practice, and a personalized career coach.
@@ -1127,13 +1137,15 @@ if selected_section == "📄 Resume Analysis":
     )
 
     uploaded_file = st.file_uploader(
-        "Upload Resume (PDF)",
+        "Upload Resume (PDF, max 5 MB)",
         type=["pdf"],
         key="resume_uploader",
+        help="PDF only; maximum 5 MB and 25 pages. Scanned PDFs are not supported yet.",
     )
 
     if uploaded_file is not None:
-        current_file_id = f"{uploaded_file.name}_{uploaded_file.size}"
+        uploaded_bytes = uploaded_file.getvalue()
+        current_file_id = hashlib.sha256(uploaded_bytes).hexdigest()
 
         if st.session_state.resume_file_id != current_file_id:
             st.session_state.resume_file_id = current_file_id
@@ -1154,14 +1166,14 @@ if selected_section == "📄 Resume Analysis":
         if not st.session_state.resume_text:
             try:
                 with st.spinner("📄 Extracting text from PDF..."):
-                    extracted_text = extract_text_from_pdf(uploaded_file)
+                    extracted_text = extract_text_from_pdf(uploaded_bytes)
                 if extracted_text:
                     st.session_state.resume_text = extracted_text
                 else:
                     st.error("Could not extract text from this PDF.")
             except Exception as error:
                 st.error("⚠️ Unable to extract text from the PDF.")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
         if st.session_state.resume_text and not st.session_state.resume_retriever:
             try:
@@ -1169,7 +1181,7 @@ if selected_section == "📄 Resume Analysis":
                     build_resume_rag(st.session_state.resume_text)
             except Exception as error:
                 st.error("⚠️ Unable to build the resume knowledge base.")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
     if st.session_state.resume_text:
         col_status, col_action = st.columns([3, 1])
@@ -1198,7 +1210,7 @@ if selected_section == "📄 Resume Analysis":
                 show_groq_error(error, context_key="resume_analysis")
             except ValueError as error:
                 st.error("⚠️ AI Response Error")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
         if st.session_state.resume_analysis:
             analysis = st.session_state.resume_analysis
@@ -1306,7 +1318,7 @@ elif selected_section == "💬 Resume Q&A":
                 st.rerun()
             except Exception as error:
                 st.error("⚠️ Unable to build RAG.")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
     else:
         st.caption(
             f"🧠 Hybrid FAISS + Section-Aware Retriever Active • {len(st.session_state.resume_chunks)} chunks indexed"
@@ -1361,7 +1373,7 @@ elif selected_section == "💬 Resume Q&A":
                 show_groq_error(error, context_key="resume_qa")
             except ValueError as error:
                 st.error("⚠️ Resume Q&A Error")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
         if st.session_state.get("last_qa_prompt_tokens"):
             st.caption(
@@ -1427,7 +1439,7 @@ elif selected_section == "💼 Job Description":
                 show_groq_error(error, context_key="jd_analyzer")
             except ValueError as error:
                 st.error("⚠️ AI Response Error")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
     if st.session_state.jd_analysis:
         jd_analysis = st.session_state.jd_analysis
@@ -1511,7 +1523,7 @@ elif selected_section == "🎯 Job Matching":
                 show_groq_error(error, context_key="job_matching")
             except ValueError as error:
                 st.error("⚠️ Match Analysis Error")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
         if st.session_state.match_result:
             match_result = st.session_state.match_result
@@ -1644,7 +1656,7 @@ elif selected_section == "🎤 Interview Prep":
                         show_groq_error(error, context_key="interview_prep")
                     except ValueError as error:
                         st.error("⚠️ Interview Preparation Error")
-                        st.caption(str(error))
+                        st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
                 if st.session_state.interview_result:
                     interview_result = st.session_state.interview_result
@@ -1970,7 +1982,7 @@ elif selected_section == "🤖 AI Career Coach":
                 show_groq_error(error, context_key="career_coach")
             except ValueError as error:
                 st.error("⚠️ Career Coach Error")
-                st.caption(str(error))
+                st.caption("Detailed error information is hidden for security. Please retry or contact the administrator.")
 
         if st.session_state.career_coach_result:
             career = st.session_state.career_coach_result
